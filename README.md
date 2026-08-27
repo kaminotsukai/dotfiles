@@ -1,24 +1,19 @@
-# dotfiles
-
-Personal scripts and shell config. Deliberately excludes anything
-work/company-specific (paths, aliases, credentials for a specific employer) —
-this repo is meant to be safe to make public.
-
-## Install
+## インストール
 
 ```
 ./install.sh
 ```
 
-This symlinks `bin/*` into `~/.local/bin`, and appends a `source` line for
-each `zsh/*` file into the matching `~/.zshenv` / `~/.zprofile` / `~/.zshrc`
-(it never overwrites those files, so machine-specific additions you make
-locally — e.g. work config — are left alone).
+これにより `bin/*` が `~/.local/bin` にシンボリックリンクされ、
+`zsh/*` の各ファイルを読み込む `source` 行が対応する
+`~/.zshenv` / `~/.zprofile` / `~/.zshrc` に追記されます
+（これらのファイル自体は上書きしないので、ローカルで追加した
+マシン固有の設定 — 例えば仕事用の設定など — はそのまま残ります）。
 
 ## bin/
 
-- `claude-sessions` — unified view of all Claude Code sessions (interactive + background/FleetView) on the machine. `claude-sessions --watch` for a live-updating view (default 60s interval, `-i <seconds>` to change). Requires `claude` CLI and Python 3 (stdlib only).
+- `claude-sessions` — マシン上のすべての Claude Code セッション（対話型 + バックグラウンド/FleetView）を統一表示するツール。`claude-sessions --watch` でライブ更新表示（デフォルト60秒間隔、`-i <seconds>` で変更可能）。`claude` CLI と Python 3（標準ライブラリのみ）が必要です。
 
 ## zsh/
 
-- `zshenv`, `zprofile`, `zshrc` — personal-only shell config (PATH setup for common personal tools, generic aliases, direnv/Kiro CLI integration). No company/work-specific env vars, aliases, or functions.
+- `zshenv`, `zprofile`, `zshrc` — 個人用のシェル設定（個人ツール向けの PATH 設定、汎用エイリアス、direnv/Kiro CLI 連携）
