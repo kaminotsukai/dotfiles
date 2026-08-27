@@ -20,6 +20,19 @@ ANSI_COLORS = {
 
 HEADERS = ["KIND", "STATUS", "NAME", "PROJECT", "STARTED", "REF"]
 
+HELP = """\
+Usage: claude-sessions [options]
+
+Unified view of all Claude Code sessions (interactive + background) on this machine.
+Sessions with STATUS=done are hidden by default.
+
+Options:
+  -w, --watch              Live-refreshing view (press q to quit)
+  -i, --interval SECONDS   Refresh interval for --watch (default: 60)
+  -a, --all                Also show sessions with STATUS=done
+  -h, --help                Show this help message and exit
+"""
+
 
 def fetch():
     out = subprocess.run(
@@ -40,9 +53,11 @@ def relative_time(ms):
     return f"{int(delta / 86400)}d"
 
 
-def build_rows(sessions):
+def build_rows(sessions, show_all=False):
     rows = []
     for s in sessions:
+        if not show_all and (s.get("status") or s.get("state")) == "done":
+            continue
         status = s.get("status") or s.get("state") or "?"
         project = s.get("cwd", "").rstrip("/").split("/")[-1]
         rows.append({
@@ -74,8 +89,8 @@ def column_widths(rows):
     ]
 
 
-def print_once():
-    rows = build_rows(fetch())
+def print_once(show_all=False):
+    rows = build_rows(fetch(), show_all)
     widths = column_widths(rows)
     print(f"{BOLD}{'  '.join(pad(h, w) for h, w in zip(HEADERS, widths))}{RESET}")
     for r in rows:
@@ -92,7 +107,16 @@ def print_once():
     print(f"\n{DIM}{len(rows)} sessions across all terminals{RESET}")
 
 
-def watch(stdscr, interval):
+def safe_addnstr(stdscr, y, x, max_y, max_x, text, attr=0):
+    if y < 0 or y >= max_y or x < 0 or x >= max_x - 1:
+        return
+    try:
+        stdscr.addnstr(y, x, text, max_x - 1 - x, attr)
+    except curses.error:
+        pass
+
+
+def watch(stdscr, interval, show_all=False):
     curses.curs_set(0)
     curses.use_default_colors()
     curses.start_color()
@@ -110,7 +134,7 @@ def watch(stdscr, interval):
     while True:
         now = time.time()
         if now - last_fetch >= interval:
-            rows = build_rows(fetch())
+            rows = build_rows(fetch(), show_all)
             widths = column_widths(rows)
             last_fetch = now
 
@@ -118,7 +142,7 @@ def watch(stdscr, interval):
         stdscr.erase()
 
         header = "  ".join(pad(h, w) for h, w in zip(HEADERS, widths))
-        stdscr.addnstr(0, 0, header, max_x - 1, curses.A_BOLD)
+        safe_addnstr(stdscr, 0, 0, max_y, max_x, header, curses.A_BOLD)
 
         y = 1
         for r in rows:
@@ -128,13 +152,13 @@ def watch(stdscr, interval):
             for key, w in zip(["kind", "status", "name", "project", "started", "ref"], widths):
                 text = pad(r[key], w)
                 attr = curses.color_pair(color_pairs.get(r["status"], 0)) if key == "status" else 0
-                stdscr.addnstr(y, x, text, max(0, max_x - 1 - x), attr)
+                safe_addnstr(stdscr, y, x, max_y, max_x, text, attr)
                 x += w + 2
-            stdscr.addnstr(y, x, r["cwd"], max(0, max_x - 1 - x), curses.A_DIM)
+            safe_addnstr(stdscr, y, x, max_y, max_x, r["cwd"], curses.A_DIM)
             y += 1
 
         footer = f"{len(rows)} sessions across all terminals — updates every {interval:g}s, q to quit"
-        stdscr.addnstr(max_y - 1, 0, footer, max_x - 1, curses.A_DIM)
+        safe_addnstr(stdscr, max_y - 1, 0, max_y, max_x, footer, curses.A_DIM)
 
         stdscr.refresh()
 
@@ -145,18 +169,23 @@ def watch(stdscr, interval):
 
 def main():
     args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(HELP, end="")
+        return
+
     do_watch = "--watch" in args or "-w" in args
+    show_all = "--all" in args or "-a" in args
     interval = 60.0
     for i, a in enumerate(args):
         if a in ("--interval", "-i") and i + 1 < len(args):
             interval = float(args[i + 1])
 
     if not do_watch:
-        print_once()
+        print_once(show_all)
         return
 
     try:
-        curses.wrapper(watch, interval)
+        curses.wrapper(watch, interval, show_all)
     except KeyboardInterrupt:
         pass
 
