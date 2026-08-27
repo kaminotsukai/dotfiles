@@ -11,6 +11,7 @@ import time
 import unicodedata
 
 TMUX_SESSION = "claude-sessions"
+KIND_ORDER = {"interactive": 0, "background": 1}
 
 RESET = "\033[0m"
 DIM = "\033[2m"
@@ -87,7 +88,7 @@ def build_rows(sessions, show_all=False):
             "cwd": s.get("cwd", ""),
             "sessionId": s.get("sessionId", ""),
         })
-    rows.sort(key=lambda r: r["started"])
+    rows.sort(key=lambda r: (r["project"], KIND_ORDER.get(r["kind"], 2)))
     return rows
 
 
