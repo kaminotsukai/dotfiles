@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Unified view of all Claude Code sessions (interactive + background) on this machine."""
+import curses
+import json
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+
+RESET = "\033[0m"
+DIM = "\033[2m"
+BOLD = "\033[1m"
+ANSI_COLORS = {
+    "busy": "\033[33m",   # yellow
+    "idle": "\033[32m",   # green
+    "done": "\033[36m",   # cyan
+    "failed": "\033[31m", # red
+}
+
+HEADERS = ["KIND", "STATUS", "NAME", "PROJECT", "STARTED", "REF"]
+
+
+def fetch():
+    out = subprocess.run(
+        ["claude", "agents", "--json", "--all"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return json.loads(out or "[]")
+
+
+def relative_time(ms):
+    delta = time.time() - ms / 1000
+    if delta < 60:
+        return f"{int(delta)}s"
+    if delta < 3600:
+        return f"{int(delta / 60)}m"
+    if delta < 86400:
+        return f"{int(delta / 3600)}h"
+    return f"{int(delta / 86400)}d"
+
+
+def build_rows(sessions):
+    rows = []
+    for s in sessions:
+        status = s.get("status") or s.get("state") or "?"
+        project = s.get("cwd", "").rstrip("/").split("/")[-1]
+        rows.append({
+            "kind": s.get("kind", "?"),
+            "status": status,
+            "name": s.get("name") or s.get("sessionId", "")[:8],
+            "project": project,
+            "started": relative_time(s["startedAt"]) + " ago" if s.get("startedAt") else "-",
+            "ref": str(s.get("pid") or s.get("id") or ""),
+            "cwd": s.get("cwd", ""),
+        })
+    rows.sort(key=lambda r: r["started"])
+    return rows
+
+
+def display_width(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+
+def pad(s, width):
+    return s + " " * max(0, width - display_width(s))
+
+
+def column_widths(rows):
+    keys = ["kind", "status", "name", "project", "started", "ref"]
+    return [
+        max([display_width(h)] + [display_width(r[k]) for r in rows])
+        for h, k in zip(HEADERS, keys)
+    ]
+
+
+def print_once():
+    rows = build_rows(fetch())
+    widths = column_widths(rows)
+    print(f"{BOLD}{'  '.join(pad(h, w) for h, w in zip(HEADERS, widths))}{RESET}")
+    for r in rows:
+        color = ANSI_COLORS.get(r["status"], "")
+        line = "  ".join([
+            pad(r["kind"], widths[0]),
+            color + pad(r["status"], widths[1]) + RESET,
+            pad(r["name"], widths[2]),
+            pad(r["project"], widths[3]),
+            pad(r["started"], widths[4]),
+            pad(r["ref"], widths[5]),
+        ])
+        print(f"{line}  {DIM}{r['cwd']}{RESET}")
+    print(f"\n{DIM}{len(rows)} sessions across all terminals{RESET}")
+
+
+def watch(stdscr, interval):
+    curses.curs_set(0)
+    curses.use_default_colors()
+    curses.start_color()
+    curses.init_pair(1, curses.COLOR_YELLOW, -1)  # busy
+    curses.init_pair(2, curses.COLOR_GREEN, -1)   # idle
+    curses.init_pair(3, curses.COLOR_CYAN, -1)    # done
+    curses.init_pair(4, curses.COLOR_RED, -1)     # failed
+    curses.init_pair(5, curses.COLOR_WHITE, -1)   # dim/cwd
+    color_pairs = {"busy": 1, "idle": 2, "done": 3, "failed": 4}
+
+    stdscr.timeout(int(interval * 1000))
+    last_fetch = 0.0
+    rows, widths = [], []
+
+    while True:
+        now = time.time()
+        if now - last_fetch >= interval:
+            rows = build_rows(fetch())
+            widths = column_widths(rows)
+            last_fetch = now
+
+        max_y, max_x = stdscr.getmaxyx()
+        stdscr.erase()
+
+        header = "  ".join(pad(h, w) for h, w in zip(HEADERS, widths))
+        stdscr.addnstr(0, 0, header, max_x - 1, curses.A_BOLD)
+
+        y = 1
+        for r in rows:
+            if y >= max_y - 2:
+                break
+            x = 0
+            for key, w in zip(["kind", "status", "name", "project", "started", "ref"], widths):
+                text = pad(r[key], w)
+                attr = curses.color_pair(color_pairs.get(r["status"], 0)) if key == "status" else 0
+                stdscr.addnstr(y, x, text, max(0, max_x - 1 - x), attr)
+                x += w + 2
+            stdscr.addnstr(y, x, r["cwd"], max(0, max_x - 1 - x), curses.A_DIM)
+            y += 1
+
+        footer = f"{len(rows)} sessions across all terminals — updates every {interval:g}s, q to quit"
+        stdscr.addnstr(max_y - 1, 0, footer, max_x - 1, curses.A_DIM)
+
+        stdscr.refresh()
+
+        ch = stdscr.getch()
+        if ch in (ord("q"), ord("Q")):
+            break
+
+
+def main():
+    args = sys.argv[1:]
+    do_watch = "--watch" in args or "-w" in args
+    interval = 60.0
+    for i, a in enumerate(args):
+        if a in ("--interval", "-i") and i + 1 < len(args):
+            interval = float(args[i + 1])
+
+    if not do_watch:
+        print_once()
+        return
+
+    try:
+        curses.wrapper(watch, interval)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
