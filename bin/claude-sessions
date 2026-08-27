@@ -31,6 +31,11 @@ Options:
   -i, --interval SECONDS   Refresh interval for --watch (default: 60)
   -a, --all                Also show sessions with STATUS=done
   -h, --help                Show this help message and exit
+
+In --watch mode:
+  Up/Down or j/k          Move selection
+  Enter                    Resume the selected session (claude --resume)
+  q                        Quit
 """
 
 
@@ -68,6 +73,7 @@ def build_rows(sessions, show_all=False):
             "started": relative_time(s["startedAt"]) + " ago" if s.get("startedAt") else "-",
             "ref": str(s.get("pid") or s.get("id") or ""),
             "cwd": s.get("cwd", ""),
+            "sessionId": s.get("sessionId", ""),
         })
     rows.sort(key=lambda r: r["started"])
     return rows
@@ -116,6 +122,18 @@ def safe_addnstr(stdscr, y, x, max_y, max_x, text, attr=0):
         pass
 
 
+def resume_session(stdscr, row):
+    curses.endwin()
+    try:
+        subprocess.run(["claude", "--resume", row["sessionId"]], cwd=row["cwd"] or None)
+    except FileNotFoundError:
+        pass
+    stdscr.clear()
+    curses.curs_set(0)
+    stdscr.keypad(True)
+    stdscr.refresh()
+
+
 def watch(stdscr, interval, show_all=False):
     curses.curs_set(0)
     curses.use_default_colors()
@@ -127,44 +145,64 @@ def watch(stdscr, interval, show_all=False):
     curses.init_pair(5, curses.COLOR_WHITE, -1)   # dim/cwd
     color_pairs = {"busy": 1, "idle": 2, "done": 3, "failed": 4}
 
+    stdscr.keypad(True)
     stdscr.timeout(int(interval * 1000))
     last_fetch = 0.0
     rows, widths = [], []
+    selected = 0
+    marker_col = 2  # "●" or "○" + 1 space
 
     while True:
         now = time.time()
         if now - last_fetch >= interval:
+            prev_id = rows[selected]["sessionId"] if rows and selected < len(rows) else None
             rows = build_rows(fetch(), show_all)
             widths = column_widths(rows)
             last_fetch = now
+            if prev_id is not None:
+                ids = [r["sessionId"] for r in rows]
+                selected = ids.index(prev_id) if prev_id in ids else min(selected, max(0, len(rows) - 1))
+        selected = max(0, min(selected, len(rows) - 1)) if rows else 0
 
         max_y, max_x = stdscr.getmaxyx()
         stdscr.erase()
 
         header = "  ".join(pad(h, w) for h, w in zip(HEADERS, widths))
-        safe_addnstr(stdscr, 0, 0, max_y, max_x, header, curses.A_BOLD)
+        safe_addnstr(stdscr, 0, marker_col, max_y, max_x, header, curses.A_BOLD)
 
         y = 1
-        for r in rows:
+        for idx, r in enumerate(rows):
             if y >= max_y - 2:
                 break
-            x = 0
+            is_selected = idx == selected
+            marker = "●" if is_selected else "○"
+            marker_attr = (curses.color_pair(2) | curses.A_BOLD) if is_selected else curses.A_DIM
+            safe_addnstr(stdscr, y, 0, max_y, max_x, marker, marker_attr)
+            row_attr = curses.A_BOLD if is_selected else 0
+            x = marker_col
             for key, w in zip(["kind", "status", "name", "project", "started", "ref"], widths):
                 text = pad(r[key], w)
-                attr = curses.color_pair(color_pairs.get(r["status"], 0)) if key == "status" else 0
+                attr = row_attr | (curses.color_pair(color_pairs.get(r["status"], 0)) if key == "status" else 0)
                 safe_addnstr(stdscr, y, x, max_y, max_x, text, attr)
                 x += w + 2
-            safe_addnstr(stdscr, y, x, max_y, max_x, r["cwd"], curses.A_DIM)
+            safe_addnstr(stdscr, y, x, max_y, max_x, r["cwd"], row_attr | curses.A_DIM)
             y += 1
 
-        footer = f"{len(rows)} sessions across all terminals — updates every {interval:g}s, q to quit"
-        safe_addnstr(stdscr, max_y - 1, 0, max_y, max_x, footer, curses.A_DIM)
+        footer = f"{len(rows)} sessions — ↑/↓ or j/k to select, Enter to resume, q to quit"
+        safe_addnstr(stdscr, max_y - 1, marker_col, max_y, max_x, footer, curses.A_DIM)
 
         stdscr.refresh()
 
         ch = stdscr.getch()
         if ch in (ord("q"), ord("Q")):
             break
+        elif ch in (curses.KEY_UP, ord("k")):
+            selected = max(0, selected - 1)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            selected = min(max(0, len(rows) - 1), selected + 1)
+        elif ch in (curses.KEY_ENTER, 10, 13) and rows:
+            resume_session(stdscr, rows[selected])
+            last_fetch = 0.0
 
 
 def main():
