@@ -2,11 +2,15 @@
 """Unified view of all Claude Code sessions (interactive + background) on this machine."""
 import curses
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import unicodedata
+
+TMUX_SESSION = "claude-sessions"
 
 RESET = "\033[0m"
 DIM = "\033[2m"
@@ -34,8 +38,16 @@ Options:
 
 In --watch mode:
   Up/Down or j/k          Move selection
-  Enter                    Resume the selected session (claude --resume)
+  Enter                    Attach/resume the selected session (claude --resume)
+  f                        Fork the selected session into a new copy
+                           (claude --resume --fork-session)
   q                        Quit
+
+  --watch re-execs itself inside a tmux session named "claude-sessions"
+  (creating or attaching to it) so that Enter/f can open the resumed
+  session in a new split pane (tmux split-window -h) instead of taking
+  over the current pane. Falls back to foreground takeover if tmux is
+  not installed.
 """
 
 
@@ -122,10 +134,27 @@ def safe_addnstr(stdscr, y, x, max_y, max_x, text, attr=0):
         pass
 
 
-def resume_session(stdscr, row):
+def resume_session(stdscr, row, fork=False):
+    cmd = ["claude", "--resume", row["sessionId"]]
+    if fork:
+        cmd.append("--fork-session")
+
+    if os.environ.get("TMUX"):
+        # Inside tmux: split off a new pane instead of taking over this one,
+        # so the session list keeps running alongside the resumed session.
+        tmux_cmd = ["tmux", "split-window", "-h"]
+        if row["cwd"]:
+            tmux_cmd += ["-c", row["cwd"]]
+        tmux_cmd += cmd
+        try:
+            subprocess.run(tmux_cmd)
+        except FileNotFoundError:
+            pass
+        return
+
     curses.endwin()
     try:
-        subprocess.run(["claude", "--resume", row["sessionId"]], cwd=row["cwd"] or None)
+        subprocess.run(cmd, cwd=row["cwd"] or None)
     except FileNotFoundError:
         pass
     stdscr.clear()
@@ -188,7 +217,7 @@ def watch(stdscr, interval, show_all=False):
             safe_addnstr(stdscr, y, x, max_y, max_x, r["cwd"], row_attr | curses.A_DIM)
             y += 1
 
-        footer = f"{len(rows)} sessions — ↑/↓ or j/k to select, Enter to resume, q to quit"
+        footer = f"{len(rows)} sessions — ↑/↓ or j/k to select, Enter to attach, f to fork, q to quit"
         safe_addnstr(stdscr, max_y - 1, marker_col, max_y, max_x, footer, curses.A_DIM)
 
         stdscr.refresh()
@@ -203,6 +232,22 @@ def watch(stdscr, interval, show_all=False):
         elif ch in (curses.KEY_ENTER, 10, 13) and rows:
             resume_session(stdscr, rows[selected])
             last_fetch = 0.0
+        elif ch in (ord("f"), ord("F")) and rows:
+            resume_session(stdscr, rows[selected], fork=True)
+            last_fetch = 0.0
+
+
+def reexec_in_tmux(args):
+    """Re-exec inside a tmux session so Enter/f can split panes for resumed
+    sessions. Without this, resuming from a plain terminal has no pane to
+    split into and just takes over the current one."""
+    if os.environ.get("TMUX"):
+        return  # already inside tmux
+    tmux = shutil.which("tmux")
+    if not tmux:
+        return  # tmux not installed; caller falls back to foreground takeover
+    script = os.path.realpath(__file__)
+    os.execvp(tmux, [tmux, "new-session", "-A", "-s", TMUX_SESSION, sys.executable, script] + args)
 
 
 def main():
@@ -221,6 +266,8 @@ def main():
     if not do_watch:
         print_once(show_all)
         return
+
+    reexec_in_tmux(args)
 
     try:
         curses.wrapper(watch, interval, show_all)
