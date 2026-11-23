@@ -18,8 +18,8 @@ Homebrew パッケージを列挙するための場所です。`install.sh` か�
 ## bin/
 
 - `claude-sessions` — マシン上のすべての Claude Code セッション（対話型 + バックグラウンド/FleetView）を統一表示するツール。`claude-sessions --watch` でライブ更新表示（デフォルト60秒間隔、`-i <seconds>` で変更可能）。`claude` CLI と Python 3（標準ライブラリのみ）が必要です。
+- `mcp-scopes` — Claude Code の MCP サーバーをスコープ別（user / local / project）に一覧表示するツール。`mcp-scopes -s` で claude.ai コネクタと接続状態も表示（`claude mcp list` を実行）。`zsh`・`jq`・`claude` CLI が必要です。
 
 ## zsh/
 
 - `zshenv`, `zprofile`, `zshrc` — 個人用のシェル設定（個人ツール向けの PATH 設定、汎用エイリアス、direnv/Kiro CLI 連携）
-  - `mcp-scopes` — Claude Code の MCP サーバーをスコープ別（user / local / project）に一覧表示する関数。`mcp-scopes -s` で claude.ai コネクタと接続状態も表示（`claude mcp list` を実行）。`jq` と `claude` CLI が必要です。
