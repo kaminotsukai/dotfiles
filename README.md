@@ -22,3 +22,4 @@ Homebrew パッケージを列挙するための場所です。`install.sh` か�
 ## zsh/
 
 - `zshenv`, `zprofile`, `zshrc` — 個人用のシェル設定（個人ツール向けの PATH 設定、汎用エイリアス、direnv/Kiro CLI 連携）
+  - `mcp-scopes` — Claude Code の MCP サーバーをスコープ別（user / local / project）に一覧表示する関数。`mcp-scopes -s` で claude.ai コネクタと接続状態も表示（`claude mcp list` を実行）。`jq` と `claude` CLI が必要です。

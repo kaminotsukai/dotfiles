@@ -21,3 +21,73 @@ alias gbc='git branch --show-current'
 
 # --- direnv
 eval "$(direnv hook zsh)"
+
+# >>> mcp-scopes >>>
+# Claude Code: MCPサーバーをスコープ別に表示（名前のみ・コマンドや値は出さない）
+#   mcp-scopes      user / local / project を表示（速い）
+#   mcp-scopes -s   claude.ai コネクタと接続状態も表示（claude mcp list を実行、カレントディレクトリ基準）
+mcp-scopes() {
+  emulate -L zsh
+  local with_status=0; [[ $1 == -s || $1 == --status ]] && with_status=1
+  local B=$'\e[1m' D=$'\e[2m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' C=$'\e[36m' N=$'\e[0m'
+  [[ -t 1 ]] || { B= D= G= Y= R= C= N= }
+  local -A st; local line name s p n lastp mark
+  if (( with_status )); then
+    [[ -t 1 ]] && print -n "${D}接続状態を確認中…${N}\r"
+    while IFS= read -r line; do
+      name=${line%%: *}; st[$name]=${line##* - }
+    done < <(claude mcp list 2>/dev/null | grep -E ' - (✔|✘|!)')
+    [[ -t 1 ]] && print -n "\e[2K\r"
+  fi
+  _mcp_icon() {
+    (( with_status )) || { print -n "${D}•${N}"; return }
+    case ${st[$1]} in ✔*) print -n "${G}✔${N}";; !*) print -n "${Y}!${N}";; ✘*) print -n "${R}✘${N}";; *) print -n "${D}–${N}";; esac
+  }
+  local -a users; users=(${(f)"$(jq -r '.mcpServers // {} | keys[]' ~/.claude.json)"})
+
+  print "${B}MCP servers${N}  ${D}cwd: ${PWD/#$HOME/~}${N}"
+
+  print "\n${B}${C}USER${N}  ${D}どこで起動しても有効${N}"
+  (( $#users )) || print "  ${D}(なし)${N}"
+  for n in $users; do print "  $(_mcp_icon $n) $n"; done
+
+  print "\n${B}${C}LOCAL${N}  ${D}そのディレクトリで起動したときだけ有効・自分のみ${N}"
+  local lastn=
+  local -a locals
+  locals=(${(f)"$(jq -r '[.projects // {} | to_entries[] | .key as $p | (.value.mcpServers // {} | keys[]) | [., $p]] | sort[] | @tsv' ~/.claude.json)"})
+  (( $#locals )) || print "  ${D}(なし)${N}"
+  for line in $locals; do
+    n=${line%%$'\t'*}; p=${line#*$'\t'}
+    if [[ $n != $lastn ]]; then
+      print -n "  $(_mcp_icon $n) $n"
+      (( ${users[(Ie)$n]} )) && print -n "  ${D}(user と同名 → 下記ディレクトリでは local が優先)${N}"
+      print; lastn=$n
+    fi
+    mark=; [[ $p == $PWD ]] && mark="  ${G}← ここ${N}"
+    print "      ${D}${p/#$HOME/~}${N}$mark"
+  done
+
+  print "\n${B}${C}PROJECT${N}  ${D}./.mcp.json（リポジトリで共有）${N}"
+  if [[ -f ./.mcp.json ]]; then
+    for n in ${(f)"$(jq -r '.mcpServers // {} | keys[]' ./.mcp.json)"}; do print "  $(_mcp_icon $n) $n"; done
+  else
+    print "  ${D}(このディレクトリに .mcp.json なし)${N}"
+  fi
+
+  print "\n${B}${C}CLAUDE.AI${N}  ${D}claude.ai のコネクタ設定（アカウント単位）${N}"
+  if (( with_status )); then
+    local -a ok ng ko
+    for name in ${(ok)st}; do
+      [[ $name == claude.ai\ * ]] || continue
+      case ${st[$name]} in ✔*) ok+=(${name#claude.ai });; !*) ng+=(${name#claude.ai });; *) ko+=(${name#claude.ai });; esac
+    done
+    (( $#ok )) && { print "  ${G}✔ 接続済み ($#ok)${N}"; print -aC 3 -- $ok | sed 's/^/      /'; }
+    (( $#ng )) && { print "  ${Y}! 要認証 ($#ng)${N}";   print -aC 3 -- $ng | sed 's/^/      /'; }
+    (( $#ko )) && { print "  ${R}✘ 失敗 ($#ko)${N}";     print -aC 3 -- $ko | sed 's/^/      /'; }
+    print "\n${D}✔ 接続済み  ! 要認証  ✘ 失敗  – このディレクトリでは読み込まれない${N}"
+  else
+    print "  ${D}mcp-scopes -s で表示${N}"
+  fi
+  unfunction _mcp_icon
+}
+# <<< mcp-scopes <<<
